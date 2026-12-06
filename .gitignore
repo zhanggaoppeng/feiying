@@ -6,6 +6,7 @@ __pycache__/
 DOCKERHUB.md
 飞牛论坛发帖.md
 desktop/bin/
+bin/*.exe
 dist/
 build/
 android/.gradle/

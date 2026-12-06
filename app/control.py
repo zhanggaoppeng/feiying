@@ -45,7 +45,8 @@ async def ingest(text, start_ep=1):
             return _end(rec, "no_result", "没搜到成套剧集")
         season = result.get("season", 1)
         library.add_series(film, result["channel"], result["episodes"], season)
-        follows.add(film, season)    # 剧集自动加入追更
+        if state.cfg.auto_follow_enabled:
+            follows.add(film, season)    # 开关开启时,剧集才自动加入追更
         rec["count"] = len(result["episodes"])
         bad, gap = await prepare.check_and_route(film, season, result["channel"],
                                                  result["episodes"], start_ep)
@@ -57,7 +58,8 @@ async def ingest(text, start_ep=1):
                         "正在后台重新封装,好一集出现一集(第一集约几分钟)"
                         % (rec["count"], gap // 1048576))
         n, d = strm.write_strm(film, result["channel"], result["episodes"], season)
-        return _end(rec, "done", "已入库 %d 集(已加入追更) → %s,去飞牛刷新即可" % (n, d))
+        suffix = "(已加入追更)" if state.cfg.auto_follow_enabled else ""
+        return _end(rec, "done", "已入库 %d 集%s → %s,去飞牛刷新即可" % (n, suffix, d))
     except Exception as e:
         print("[control] ingest 出错", repr(e), flush=True)
         return _end(rec, "error", "出错: %r" % e)

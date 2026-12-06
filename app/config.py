@@ -12,6 +12,14 @@ DEFAULTS = {
     "phone": "",
     "session": "",            # telethon StringSession,登录后写入
     "source": "",             # 种子群/频道 username,多个用逗号分隔
+    "watch_channels": "",     # 视频自动入库频道,username 或 -100... 私有频道 ID,多个用逗号分隔
+    "auto_follow_enabled": False,  # 自动追剧总开关;关闭时不新增追更、不跑定时检查
+    "ingest_types": "电影,电视剧,综艺,其他",  # 待确认类型按钮,逗号分隔
+    "ingest_type_dirs": {},   # 入库类型 -> 容器的输出根目录;Web 上按类型生成输入框
+    "bot_token": "",          # 类型选择按钮 bot;不填则只能在 Web 待确认列表操作
+    "bot_session": "",        # bot 的 StringSession,登录后自动写入
+    "ingest_thumb_enabled": True,    # 写 Jellyfin 外部缩略图(不在 Web 展示)
+    "ingest_delete_original": True,  # 成功后删除原消息(不在 Web 展示)
     "vmess": "",              # vmess:// 或 vless:// 分享链接
     "proxy_url": "",          # 外部代理 socks5://host:port 或 http://host:port,填了则不起内置 xray;和 vmess 都留空=直连
     "deepseek_key": "",
@@ -115,10 +123,44 @@ class Config:
         return [s.strip().lstrip("@")
                 for s in re.split(r"[,，;；、\s]+", self.source or "") if s.strip()]
 
+    def watch_channel_list(self):
+        return [s.strip().lstrip("@")
+                for s in re.split(r"[,，;；、\s]+", self.watch_channels or "") if s.strip()]
+
+    def ingest_type_list(self):
+        """待确认类型按钮。留空时回退默认列表,避免消息卡在无法确认的状态。"""
+        out = []
+        for s in re.split(r"[,，;；、\s]+", self.ingest_types or ""):
+            label = s.strip()[:12]
+            if label and label not in out:
+                out.append(label)
+        return out[:8] or ["电影", "电视剧", "综艺", "其他"]
+
+    def ingest_dir_for(self, media_type):
+        """所选入库类型对应的输出根目录。优先用 Web 上为该类型单独配置的路径,
+        没配时电影回退 movie_dir、电视剧回退 media_dir,其余类型落在媒体根的同名目录。"""
+        label = (media_type or "").strip()
+        dirs = self._d.get("ingest_type_dirs")
+        if isinstance(dirs, dict):
+            path = str(dirs.get(label) or "").strip()
+            if path:
+                return path
+        if "电影" in label:
+            return self.movie_dir
+        if label in ("", "电视剧", "剧集"):
+            return self.media_dir
+        base = os.path.dirname((self.media_dir or "").rstrip("/\\"))
+        if not base:
+            return label or self.media_dir
+        return os.path.join(base, label)
+
     def public_dict(self):
         """给 Web 用,隐藏敏感值。"""
         d = dict(self._d)
         d["session"] = "已登录" if d["session"] else ""
+        d["bot_session"] = "已连接" if d["bot_session"] else ""
         if d["deepseek_key"]:
             d["deepseek_key"] = d["deepseek_key"][:6] + "..."
+        if d["bot_token"]:
+            d["bot_token"] = d["bot_token"][:6] + "..."
         return d

@@ -72,7 +72,7 @@ async def check_all():
 async def loop():
     while True:
         await asyncio.sleep(max(1, state.cfg.update_interval_hours) * 3600)
-        if not state.follows or not state.cfg.session:
+        if not state.cfg.auto_follow_enabled or not state.follows or not state.cfg.session:
             continue
         print("[updater] 开始追更检查,%d 部" % len(state.follows), flush=True)
         await check_all()

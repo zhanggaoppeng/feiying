@@ -18,10 +18,10 @@ def _base():
     return (cfg.stream_base or "http://127.0.0.1:%d" % cfg.stream_port).rstrip("/")
 
 
-def write_movie(title, year, channel, mid, filename):
+def write_movie(title, year, channel, mid, filename, root=None):
     cfg = state.cfg
     name = "%s (%d)" % (title, year) if year else title
-    d = os.path.join(cfg.movie_dir, name)
+    d = os.path.join(root or cfg.movie_dir, name)
     os.makedirs(d, exist_ok=True)
     _clear(d)
     ext = os.path.splitext(filename or "")[1] or ".mp4"
@@ -30,12 +30,12 @@ def write_movie(title, year, channel, mid, filename):
     return 1, d
 
 
-def write_movie_parts(title, year, channel, parts):
+def write_movie_parts(title, year, channel, parts, root=None):
     """飞牛不支持电影多文件分段拼接(当成多版本让选)。分段电影改放**剧集库**做成一季,
     每段=一集(part1=上集/E01…),飞牛按剧集放完自动续下一集,实现上下集顺序播。"""
     cfg = state.cfg
     name = "%s (%d)" % (title, year) if year else title
-    d = os.path.join(cfg.media_dir, name, "Season 01")
+    d = os.path.join(root or cfg.media_dir, name, "Season 01")
     os.makedirs(d, exist_ok=True)
     _clear(d)
     for p in parts:
@@ -45,10 +45,14 @@ def write_movie_parts(title, year, channel, parts):
     return len(parts), d
 
 
-def write_strm(show, channel, episodes, season=1, clear=True):
+def write_strm(show, channel, episodes, season=1, clear=True, root=None,
+               year=None, jellyfin=False):
     cfg = state.cfg
     base = (cfg.stream_base or "http://127.0.0.1:%d" % cfg.stream_port).rstrip("/")
-    d = os.path.join(cfg.media_dir, show, "Season %02d" % season)
+    # 监听频道手动确认走 Jellyfin 严格命名:剧名 (年份)/Season NN/剧名 S01E01.strm。
+    # 搜索入库/追更保留旧命名,避免把已有媒体的目录结构改掉。
+    dir_show = "%s (%d)" % (show, year) if jellyfin and year else show
+    d = os.path.join(root or cfg.media_dir, dir_show, "Season %02d" % season)
     os.makedirs(d, exist_ok=True)
     if clear:                 # 追更时 clear=False,只追加新集不清旧
         _clear(d)
@@ -57,7 +61,8 @@ def write_strm(show, channel, episodes, season=1, clear=True):
         mid, ep, fn = e["mid"], e["ep"], e.get("filename", "")
         ext = os.path.splitext(fn)[1] or ".mp4"
         url = "%s/%s/%d/ep%02d%s" % (base, channel, mid, ep, ext)
-        p = os.path.join(d, "%s - S%02dE%02d.strm" % (show, season, ep))
+        name = ("%s S%02dE%02d.strm" if jellyfin else "%s - S%02dE%02d.strm") % (show, season, ep)
+        p = os.path.join(d, name)
         open(p, "w", encoding="utf-8").write(url)
         n += 1
     return n, d

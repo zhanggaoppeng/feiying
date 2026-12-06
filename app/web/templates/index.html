@@ -46,6 +46,7 @@
       {% else %}<span class="pill {{ 'ok' if st.proxy_running else 'bad' }}">{{ '代理运行中' if st.proxy_running else '代理未运行' }}</span>{% endif %}
       <span class="pill {{ 'ok' if st.source else 'bad' }}">{{ '种子群已配' if st.source else '未配种子群' }}</span>
       <span class="pill ok">缓存 {{ st.cache_gb }}/{{ st.quota_gb }} GB</span>
+      {% if st.bot_connected %}<span class="pill ok">bot {{ st.bot_username or '已连接' }}</span>{% endif %}
     </div>
     <div class="muted">流服务地址(飞牛媒体库.strm指向): {{ st.stream_base or '未设置' }}</div>
     {% if err %}
@@ -75,6 +76,12 @@
 
   {% if st.logged_in %}
   <div class="card">
+    <h2>待确认入库 <span class="muted" id="pendingCount"></span></h2>
+    <div id="pendingList"><div class="muted">加载中…</div></div>
+    <div class="msg" id="pendingMsg"></div>
+  </div>
+
+  <div class="card">
     <h2>发片名入库 <span class="muted">(搜片、匹配、刮削、入库全自动)</span></h2>
     <div class="row"><div><input id="film" placeholder="炽夏 / 诺兰讲原子弹那部…"></div>
       <div style="flex:0 0 90px"><button onclick="ingest()">入库</button></div></div>
@@ -82,7 +89,7 @@
   </div>
 
   <div class="card">
-    <h2>追更中 <span class="muted">(每 {{ st.update_interval_hours }}h 自动查新集,只补新增)</span>
+    <h2>追更列表 <span class="muted">(每 {{ st.update_interval_hours }}h 自动查新集,只补新增)</span>
       <button class="sec" style="margin-left:auto;padding:4px 12px" onclick="checkNow()">立即检查</button></h2>
     {% if st.follows %}
     <table><tbody>
@@ -92,7 +99,7 @@
       <td style="text-align:right"><a href="#" onclick="unfollow('{{ f.show }}');return false" style="color:var(--bad)">取消</a></td></tr>
     {% endfor %}
     </tbody></table>
-    {% else %}<div class="muted">还没有追更的剧。入库任意剧集会自动加入追更。</div>{% endif %}
+    {% else %}<div class="muted">{{ '入库剧集会自动加入追更。' if cfg.auto_follow_enabled else '自动追剧已关闭,入库不会新增追更。' }}</div>{% endif %}
     <div class="msg" id="followMsg"></div>
   </div>
   {% endif %}
@@ -103,6 +110,20 @@
     <input name="source" value="{{ cfg.source }}" placeholder="AE9527x, @jisou">
     <div class="hint">多个源用逗号分隔,中文逗号、分号、空格都认。填 bot 的话要先在 TG 里
       /start 过它、且**没把它拉黑**,否则飞影发不出搜索请求。</div>
+    <label>监听频道(新视频进入待确认列表,选择类型后入库)</label>
+    <input name="watch_channels" value="{{ cfg.watch_channels }}" placeholder="-1001234567890, @channelname">
+    <div class="hint">支持公开 username 和私有频道 -100... ID,多个用逗号分隔。账号必须已加入频道,
+      并有发消息、编辑自己消息的权限;留空关闭监听。</div>
+    <label>入库类型按钮(逗号分隔,顺序即按钮顺序)</label>
+    <input name="ingest_types" value="{{ cfg.ingest_types }}" placeholder="电影,电视剧,综艺,其他">
+    <div class="hint">修改后只影响新收到的视频;留空回退默认列表。标签含“电影”二字的走电影库,其余走剧集库。</div>
+    <label>类型选择 bot token(可选)</label>
+    <input name="bot_token" value="{{ cfg.bot_token }}" placeholder="123456:ABC...">
+    <div class="hint">到 @BotFather 创建 bot,加入监听频道并设为管理员;不填则只能在 Web 待确认列表操作。</div>
+    <label style="display:flex;align-items:center;gap:8px;margin:12px 0 4px;color:var(--fg)">
+      <input type="checkbox" name="auto_follow_enabled" value="true" style="width:auto;margin:0"
+        {% if cfg.auto_follow_enabled %}checked{% endif %}> 自动追剧(定时搜索追更列表;默认关闭)
+    </label>
     <label>vmess:// 或 vless:// 代理链接</label>
     <textarea name="vmess" placeholder="vmess://...">{{ cfg.vmess }}</textarea>
     <label>外部代理地址(可选)</label>
@@ -113,16 +134,22 @@
         <div class="hint">留空则用正则兜底,不做 AI 匹配</div></div>
       <div><label>deepseek 模型</label><input name="deepseek_model" value="{{ cfg.deepseek_model }}"></div>
     </div>
-    <div class="row">
-      <div><label>剧集目录(容器内)</label><input name="media_dir" value="{{ cfg.media_dir }}">
-        {% if tv_host %}<div class="hint" {% if '⚠' in tv_host %}style="color:var(--bad)"{% endif %}>{{ tv_host }}</div>{% endif %}</div>
-      <div><label>电影目录(容器内)</label><input name="movie_dir" value="{{ cfg.movie_dir }}">
-        {% if movie_host %}<div class="hint" {% if '⚠' in movie_host %}style="color:var(--bad)"{% endif %}>{{ movie_host }}</div>{% endif %}</div>
+    <label>入库类型目录(容器内)</label>
+    <div id="typeDirs">
+    {% for row in type_rows %}
+      <div class="row" style="align-items:flex-start">
+        <div style="flex:0 0 110px"><label style="margin-top:8px">{{ row.label }}</label></div>
+        <div><input name="dir_{{ loop.index0 }}" value="{{ row.path }}">
+          {% if row.hint %}<div class="hint" {% if '⚠' in row.hint %}style="color:var(--bad)"{% endif %}>{{ row.hint }}</div>{% endif %}
+        </div>
+      </div>
+    {% endfor %}
     </div>
-    {% if tv_host or movie_host %}
-    <div class="hint">这两个是<b>容器内</b>路径。改它不会让文件搬到 NAS 的别处 —— 文件落在 NAS 哪里由 Docker 挂载决定,
-      要换位置请改容器的挂载配置(或 fpk 安装向导),不是改这里。</div>
-    {% endif %}
+    <input type="hidden" name="ingest_type_labels" value="{{ type_rows|map(attribute='label')|join(',') }}">
+    <input type="hidden" name="media_dir" value="{{ cfg.media_dir }}">
+    <input type="hidden" name="movie_dir" value="{{ cfg.movie_dir }}">
+    <div class="hint">每个类型一个<b>容器内</b>输出目录,入库时按所选类型落盘;类型名含“电影”的按电影结构存放,
+      其余按剧集结构(剧名/Season NN)存放。改这里不会让已经生成的文件搬家 —— 文件落在 NAS 哪里由 Docker 挂载决定。</div>
     <label>stream_base(飞牛/播放器访问缓存流服务的<b>网址</b>,不是目录)</label>
     <input id="sbase" name="stream_base" value="{{ cfg.stream_base }}" placeholder="http://{{ lan_ip }}:{{ cfg.stream_port }}">
     <div class="hint">必须是 <code>http://局域网IP:流端口</code>,填目录路径或 127.0.0.1 都会导致飞牛/PotPlayer 打不开。
@@ -179,6 +206,35 @@ async function ingest(){ const m=document.getElementById('ingestMsg'); m.textCon
 async function unfollow(show){ await post('/unfollow',{show}); location.reload(); }
 async function checkNow(){ const m=document.getElementById('followMsg'); m.textContent='触发中…';
   const r=await post('/check_now',{}); m.textContent=r.msg||''; }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+async function loadPending(){
+  const box=document.getElementById('pendingList'); if(!box) return;
+  try{
+    const r=await fetch('/watch/pending.json'); const d=await r.json();
+    const items=d.items||[]; const cnt=document.getElementById('pendingCount');
+    if(cnt) cnt.textContent=items.length?'('+items.length+')':'';
+    if(!items.length){ box.innerHTML='<div class="muted">暂无待确认。监听频道收到新视频后会出现在这里。</div>'; return; }
+    box.innerHTML=items.map(function(it){
+      const opts=(it.state==='processing')?'':(it.options||[]).map(function(label,i){
+        return '<button class="sec" style="margin:2px 4px 2px 0;padding:4px 10px" onclick="confirmPending(\''+it.key+'\','+i+')">'+esc(label)+'</button>';
+      }).join('');
+      const state=(it.state==='processing')?' <span class="pill ok">入库中</span>':'';
+      const link=it.link?' <a href="'+esc(it.link)+'" target="_blank" rel="noopener" style="color:var(--acc)">查看原消息 ↗</a>':'';
+      return '<div style="border-top:1px solid var(--line);padding:8px 0">'
+        +'<div>'+esc(it.title||it.alias||'')+' <span class="muted">'+esc(it.filename||'')+'</span>'+state+'</div>'
+        +'<div class="muted">'+esc(it.caption_preview||'')+link+'</div>'
+        +'<div>'+opts+'</div></div>';
+    }).join('');
+  }catch(e){ box.innerHTML='<div class="muted">读取失败</div>'; }
+}
+async function confirmPending(key, idx){
+  const m=document.getElementById('pendingMsg'); if(m) m.textContent='提交中…';
+  const r=await post('/watch/confirm',{key:key,idx:idx});
+  if(m) m.textContent=(r.ok?'✅ ':'❌ ')+(r.msg||'');
+  setTimeout(loadPending,300);
+}
+loadPending(); setInterval(loadPending,5000);
 // 查最新版(连不上 GitHub 就当没这回事,不影响页面)
 (function(){ const cur='{{ st.version }}';
   const cmp=(a,b)=>{a=a.split('.').map(Number);b=b.split('.').map(Number);

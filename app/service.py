@@ -98,6 +98,8 @@ def status():
         "proxy_running": bool(state.proxy and state.proxy.is_running()),
         "proxy_mode": ("external" if state.cfg.proxy_url
                        else "xray" if state.cfg.vmess else "direct"),
+        "bot_connected": bool(state.bot_client and state.bot_client.is_connected()),
+        "bot_username": getattr(state.bot_me, "username", "") or "",
         "vmess_set": bool(state.cfg.vmess),
         "source": state.cfg.source,
         "media_dir": state.cfg.media_dir,

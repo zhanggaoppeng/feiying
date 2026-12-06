@@ -1,9 +1,23 @@
 """把 vmess:// / vless:// 分享链接解析成 xray 配置,并以子进程跑 xray。
 对外暴露 socks5 127.0.0.1:1080 + http 127.0.0.1:1081 给 telethon / deepseek 用。"""
 import base64, json, os, subprocess, urllib.parse, time
+import tempfile
+from pathlib import Path
+import os
+import sys
+from pathlib import Path
 
-XRAY_BIN = os.environ.get("XRAY_BIN", "/usr/local/bin/xray")
-XRAY_CONFIG = "/tmp/xray_config.json"
+if sys.platform == "win32":
+    _default_xray = str(Path(__file__).resolve().parent.parent / "bin" / "xray.exe")
+else:
+    _default_xray = "/usr/local/bin/xray"
+
+XRAY_BIN = os.environ.get("XRAY_BIN", _default_xray)
+
+
+"""XRAY_CONFIG = "/tmp/xray_config.json" 
+XRAY_BIN = os.environ.get("XRAY_BIN", "/usr/local/bin/xray")"""
+XRAY_CONFIG = Path(tempfile.gettempdir()) / "xray_config.json"
 SOCKS_PORT = 1080
 HTTP_PORT = 1081
 

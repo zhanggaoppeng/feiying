@@ -3,7 +3,7 @@
 多连接预取(环形扫描,别超5并发否则TG flood-wait);命中本地pread秒回,miss telethon兜底;
 当前集下满自动滚动预取下一集;LRU 配额淘汰。用全局共享 client(state.client)。"""
 import asyncio, os, re, time
-from . import state
+from . import state, channel_registry
 from .config import CACHE_DIR
 
 BLOCK = 4 * 1024 * 1024
@@ -176,7 +176,7 @@ class CacheServer:
     async def get_msg(self, ch, mid):
         key = (ch, mid)
         if key not in self.msgcache:
-            ent = await state.client.get_entity(ch)
+            ent = channel_registry.peer(ch)
             self.msgcache[key] = await state.client.get_messages(ent, ids=mid)
         return self.msgcache[key]
 
@@ -271,7 +271,7 @@ class CacheServer:
             return
         self._chain_at[(ch, mid)] = now
         try:
-            ent = await state.client.get_entity(ch)
+            ent = channel_registry.peer(ch)
             async for m in state.client.iter_messages(ent, min_id=mid, reverse=True, limit=12):
                 if m.id <= mid:
                     continue

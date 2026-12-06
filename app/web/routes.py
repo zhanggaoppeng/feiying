@@ -1,9 +1,10 @@
 """FastAPI:配置/状态页 + 登录(手机号→码) + 手动入库测试。"""
 import os
+import re
 from fastapi import FastAPI, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
-from .. import state, service, tg, control, follows, updater, library, logbuf, selfcheck
+from .. import state, service, tg, control, follows, updater, library, logbuf, selfcheck, watcher
 from ..config import DEFAULTS, normalize_stream_base
 
 TEMPLATES = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
@@ -47,15 +48,27 @@ def create_app():
 
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request, err: str = ""):
+        cfg = state.cfg
+        tv_host = selfcheck.host_hint(cfg.media_dir, "FEIYING_HOST_TV")
+        movie_host = selfcheck.host_hint(cfg.movie_dir, "FEIYING_HOST_MOVIES")
+        type_rows = []
+        for label in cfg.ingest_type_list():
+            path = cfg.ingest_dir_for(label)
+            hint = tv_host if path == cfg.media_dir else movie_host if path == cfg.movie_dir else ""
+            type_rows.append({"label": label, "path": path, "hint": hint})
         return _render(request, "index.html",
-                       {"cfg": state.cfg.public_dict(), "st": service.status(),
+                       {"cfg": cfg.public_dict(), "st": service.status(),
                         "lan_ip": _lan_ip(request), "err": err,
-                        "tv_host": selfcheck.host_hint(state.cfg.media_dir, "FEIYING_HOST_TV"),
-                        "movie_host": selfcheck.host_hint(state.cfg.movie_dir, "FEIYING_HOST_MOVIES")})
+                        "type_rows": type_rows,
+                        "tv_host": tv_host, "movie_host": movie_host})
 
     @app.post("/save")
     async def save(
-        source: str = Form(""), vmess: str = Form(""), proxy_url: str = Form(""),
+        request: Request,
+        source: str = Form(""), watch_channels: str = Form(""),
+        auto_follow_enabled: bool = Form(False),
+        ingest_types: str = Form("电影,电视剧,综艺,其他"), bot_token: str = Form(""),
+        vmess: str = Form(""), proxy_url: str = Form(""),
         deepseek_key: str = Form(""),
         deepseek_base: str = Form("https://api.deepseek.com"),
         deepseek_model: str = Form("deepseek-chat"),
@@ -66,8 +79,28 @@ def create_app():
         api_id: int = Form(DEFAULTS["api_id"]), api_hash: str = Form(DEFAULTS["api_hash"]),
     ):
         stream_base, _err = normalize_stream_base(stream_base)   # 只填 IP:端口自动补 http://
+        # 页面按「入库类型」渲染了同样数量的目录输入框,这里按渲染时的顺序取回来。
+        form = await request.form()
+        raw_labels = str(form.get("ingest_type_labels") or "").strip()
+        labels = [s.strip() for s in re.split(r"[,，;；、\s]+", raw_labels) if s.strip()]
+        if not labels:
+            labels = [s.strip() for s in re.split(r"[,，;；、\s]+", ingest_types) if s.strip()]
+        type_dirs = {}
+        for i, label in enumerate(labels):
+            p = str(form.get("dir_%d" % i) or "").strip()
+            if p:
+                type_dirs[label] = p
+        # 让历史配置项跟主类型目录保持一致,Web 搜片/追更也落到同一个盘。
+        for label, path in type_dirs.items():
+            if "电影" in label:
+                movie_dir = path
+                break
+        media_dir = type_dirs.get("电视剧") or type_dirs.get("剧集") or media_dir
         # 粘贴 key/地址常带首尾空白,带进 HTTP header 会直接 LocalProtocolError
-        kw = dict(source=source.strip(), vmess=vmess.strip(), proxy_url=proxy_url.strip(),
+        kw = dict(source=source.strip(), watch_channels=watch_channels.strip(),
+                  auto_follow_enabled=auto_follow_enabled,
+                  ingest_types=ingest_types.strip(), ingest_type_dirs=type_dirs,
+                  vmess=vmess.strip(), proxy_url=proxy_url.strip(),
                   deepseek_base=deepseek_base.strip(),
                   deepseek_model=deepseek_model.strip(),
                   media_dir=media_dir.strip(), movie_dir=movie_dir.strip(),
@@ -78,6 +111,12 @@ def create_app():
         deepseek_key = deepseek_key.strip()
         if deepseek_key and not deepseek_key.endswith("..."):   # 打码占位不覆盖
             kw["deepseek_key"] = deepseek_key
+        bot_token = bot_token.strip()
+        if not bot_token:
+            kw["bot_token"], kw["bot_session"] = "", ""
+        elif not bot_token.endswith("..."):
+            if bot_token != (state.cfg.bot_token or ""):
+                kw["bot_token"], kw["bot_session"] = bot_token, ""
         state.cfg.set(**kw)
         selfcheck.run()          # 配置变了,自检结论跟着更新
         await service.reload_after_config()
@@ -110,6 +149,15 @@ def create_app():
     @app.get("/status.json")
     async def status_json():
         return JSONResponse(service.status())
+
+    @app.get("/watch/pending.json")
+    async def watch_pending_json():
+        return JSONResponse({"items": watcher.pending_snapshot()})
+
+    @app.post("/watch/confirm")
+    async def watch_confirm(key: str = Form(...), idx: int = Form(...)):
+        ok, msg = watcher.confirm_pending(key, idx)
+        return JSONResponse({"ok": ok, "msg": msg})
 
     @app.post("/unfollow")
     async def unfollow(show: str = Form(...)):

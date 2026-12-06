@@ -98,11 +98,13 @@ async def _remux(src, dst):
     return True
 
 
-async def _do_one(show, season, ch, ep, mid):
+async def _do_one(show, season, ch, ep, mid, root=None, year=None, jellyfin=False):
     """下满一集 → 转封装进媒体库 → 删掉缓存里的原始块(库里已有成品,留着白占地)。"""
     try:
-        d = os.path.join(state.cfg.media_dir, show, "Season %02d" % season)
-        dst = os.path.join(d, "%s - S%02dE%02d.mp4" % (show, season, ep))
+        dir_show = "%s (%d)" % (show, year) if jellyfin and year else show
+        d = os.path.join(root or state.cfg.media_dir, dir_show, "Season %02d" % season)
+        name = ("%s S%02dE%02d.mp4" if jellyfin else "%s - S%02dE%02d.mp4") % (show, season, ep)
+        dst = os.path.join(d, name)
         if os.path.exists(dst) and os.path.getsize(dst) > 1024 * 1024:
             # 重启/重新入库后别把已转好的集再下一遍
             print("[prepare] %s E%02d 库里已有成品,跳过" % (show, ep), flush=True)
@@ -179,12 +181,12 @@ def _pending_drop_ep(show, season, ep):
 
 async def _run():
     while True:
-        show, season, ch, eps = await _queue.get()
+        show, season, ch, eps, root, year, jellyfin = await _queue.get()
         key = (show, season)
         done = 0
         for i, e in enumerate(eps):
             status[key] = "正在准备第 %d/%d 集(这版片源要重新封装才不卡)" % (i + 1, len(eps))
-            if await _do_one(show, season, ch, e["ep"], e["mid"]):
+            if await _do_one(show, season, ch, e["ep"], e["mid"], root, year, jellyfin):
                 done += 1
                 _pending_drop_ep(show, season, e["ep"])
         status[key] = "已准备好 %d/%d 集" % (done, len(eps))
@@ -194,9 +196,11 @@ async def _run():
             _pending_save()
 
 
-def enqueue(show, season, channel, episodes, start_ep=1, persist=True):
+def enqueue(show, season, channel, episodes, start_ep=1, persist=True, root=None,
+            year=None, jellyfin=False):
     """排队后台准备。默认第一集排最前,她最可能先点它;
-    追到一半重新入库时传 start_ep,从那集起优先,前面没转的排最后补。"""
+    追到一半重新入库时传 start_ep,从那集起优先,前面没转的排最后补。
+    root 是这类型的输出根目录,None 时用 media_dir;year/jellyfin 与 strm 命名一致。"""
     global _queue, _worker
     if _queue is None:
         _queue = asyncio.Queue()
@@ -206,9 +210,10 @@ def enqueue(show, season, channel, episodes, start_ep=1, persist=True):
     status[(show, season)] = "排队中(%d 集)" % len(eps)
     if persist:
         _pending[_pending_key(show, season)] = {"show": show, "season": season, "channel": channel,
+                                                 "root": root, "year": year, "jellyfin": jellyfin,
                                                  "eps": [{"ep": e["ep"], "mid": e["mid"]} for e in eps]}
         _pending_save()
-    _queue.put_nowait((show, season, channel, eps))
+    _queue.put_nowait((show, season, channel, eps, root, year, jellyfin))
 
 
 def resume_pending():
@@ -220,14 +225,17 @@ def resume_pending():
         if not it.get("eps"):
             continue
         print("[prepare] 续上《%s》后台准备 %d 集" % (it["show"], len(it["eps"])), flush=True)
-        enqueue(it["show"], it.get("season", 1), it["channel"], it["eps"], persist=False)
+        enqueue(it["show"], it.get("season", 1), it["channel"], it["eps"],
+                persist=False, root=it.get("root"), year=it.get("year"),
+                jellyfin=bool(it.get("jellyfin")))
         n += 1
     return n
 
 
-async def check_and_route(show, season, channel, episodes, start_ep=1):
+async def check_and_route(show, season, channel, episodes, start_ep=1, root=None,
+                          year=None, jellyfin=False):
     """入库时调用。返回 (是否坏片源, 最大间隔字节)。
-    坏的话这里会把后台准备排上队,调用方就别再写 .strm 了。"""
+    坏的话这里会把后台准备排上队,调用方就别再写 .strm 了。root 是所选类型的输出根目录。"""
     try:
         first = sorted(episodes, key=lambda e: e["ep"])[0]
         msg = await state.cache.get_msg(channel, first["mid"])
@@ -240,7 +248,8 @@ async def check_and_route(show, season, channel, episodes, start_ep=1):
     if gap > GAP_LIMIT:
         print("[prepare] 《%s》音视频最远隔 %d MB,判为坏交错,转后台预处理"
               % (show, gap // 1048576), flush=True)
-        enqueue(show, season, channel, episodes, start_ep)
+        enqueue(show, season, channel, episodes, start_ep, root=root,
+                year=year, jellyfin=jellyfin)
         return True, gap
     print("[prepare] 《%s》交错正常(最大 %.1f MB),照常入库"
           % (show, max(gap, 0) / 1048576.0), flush=True)
